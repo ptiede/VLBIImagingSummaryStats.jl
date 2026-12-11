@@ -40,10 +40,11 @@ Parameter meaning:
  - `div::Function=NxCorr`: The divergence to use for the optimization function.
 
 ## Returns:
-    The tuple `(img, xopt, θopt)` where:
+    The tuple `(img, xopt, dmin, θopt)` where:
     - `img`: The recentered image.
-    - `θopt`: The optimal template
     - `xopt`: The optimal template parameters as a NamedTuple whose elements match the model above.
+    - `dmin`: The divergence of the optimal template.
+    - `θopt`: The optimal template
 """
 function center_template(
     img, template::Type;
@@ -70,11 +71,12 @@ function center_template(img::IntensityMap{<:StokesParams}, template::Type;
     grid=axisdims(img),
     div=NxCorr,
     initial_params=nothing,
-    optimizer=DEFAULT_OPTIMIZER
+    optimizer=DEFAULT_OPTIMIZER,
+    kwargs...
 )
 
-    _, xopt, θopt = center_template(stokes(img, :I), template; grid, div, initial_params, optimizer)
-    return shifted(img, -xopt.x0, -xopt.y0), xopt, θopt
+    _, xopt, dmin, θopt = center_template(stokes(img, :I), template; grid, div, initial_params, optimizer, kwargs...)
+    return shifted(img, -xopt.x0, -xopt.y0), xopt, dmin, θopt
 end
 
 function _optimize(prob, initial_params, optimizer=DEFAULT_OPTIMIZER; kwargs...)
@@ -85,7 +87,7 @@ end
 function _optimize(prob, initial_params, optimizer::MultiStageOptimizer; kwargs...)
     xopt, _, _ = vida(prob, optimizer.global_opt; init_params=initial_params, optimizer.gkwargs...)
     xoptf, θopt, dmin = vida(prob, optimizer.local_opt; init_params=xopt, optimizer.lkwargs...)
-    return xopt, dmin, θopt
+    return xoptf, dmin, θopt
 end
 
 
@@ -217,7 +219,7 @@ function create_problem(img::IntensityMap{<:Real}, ::Type{<:MRing{N}}, div) wher
         #  fg = 1e-6,
         f0=1e-6
     )
-    upper = (r0=μas2rad(30.0), σ=μas2rad(15.0),
+    upper = (r0=min(fieldofview(img)...) / 2, σ=μas2rad(15.0),
         s=ntuple(_ -> 0.999, N),
         ξ=ntuple(_ -> 2π, N),
         # τ=1.0,
@@ -249,7 +251,7 @@ function create_problem(img::IntensityMap{<:Real}, ::Type{<:Stretch{MRing{N}}}, 
             Stretch(x.r0, x.r0 * (1 + x.τ)), Rotate(x.ξτ), Shift(x.x0, x.y0)) +
         #   modify(Gaussian(), Stretch(x.σg), Shift(x.xg, x.yg), Renormalize(x.fg)) +
         x.f0 * VLBISkyModels.Constant(fieldofview(img).X)
-    lower = (r0=μas2rad(10.0), σ=μas2rad(0.5),
+    lower = (r0=μas2rad(10.0), σ=μas2rad(0.05),
         s=ntuple(_ -> 0.001, N),
         ξ=ntuple(_ -> 0.0, N),
         τ=0.0,
@@ -261,7 +263,7 @@ function create_problem(img::IntensityMap{<:Real}, ::Type{<:Stretch{MRing{N}}}, 
         #  fg = 1e-6,
         f0=1e-6
     )
-    upper = (r0=μas2rad(30.0), σ=μas2rad(15.0),
+    upper = (r0=min(fieldofview(img)...) / 2, σ=μas2rad(15.0),
         s=ntuple(_ -> 0.999, N),
         ξ=ntuple(_ -> 2π, N),
         τ=1.0,
@@ -273,7 +275,7 @@ function create_problem(img::IntensityMap{<:Real}, ::Type{<:Stretch{MRing{N}}}, 
         #  fg = 20.0,
         f0=10.0
     )
-    p0 = (r0=μas2rad(16.0), σ=μas2rad(4.0),
+    p0 = (r0=μas2rad(16.0), σ=μas2rad(1.0),
         s=ntuple(_ -> 0.2, N),
         ξ=ntuple(_ -> 1π, N),
         τ=0.01,
