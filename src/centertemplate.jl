@@ -79,14 +79,30 @@ function center_template(img::IntensityMap{<:StokesParams}, template::Type;
     return shifted(img, -xopt.x0, -xopt.y0), xopt, dmin, θopt
 end
 
+"""
+    _interior(prob, x; frac=1e-3)
+
+Clamp each parameter of `x` to lie at least `frac` of its range inside the bounds
+of `prob`. Local optimizers such as Nelder–Mead stall when started on or next to a bound.
+"""
+function _interior(prob, x; frac=1e-3)
+    names = keys(prob.lb)
+    vals = map(names) do n
+        lo, hi = prob.lb[n], prob.ub[n]
+        δ = frac .* (hi .- lo)
+        clamp.(x[n], lo .+ δ, hi .- δ)
+    end
+    return NamedTuple{names}(vals)
+end
+
 function _optimize(prob, initial_params, optimizer=DEFAULT_OPTIMIZER; kwargs...)
-    xopt, θopt, dmin = vida(prob, optimizer; init_params=initial_params, kwargs...)
+    xopt, θopt, dmin = vida(prob, optimizer; init_params=_interior(prob, initial_params), kwargs...)
     return xopt, dmin, θopt
 end
 
 function _optimize(prob, initial_params, optimizer::MultiStageOptimizer; kwargs...)
     xopt, _, _ = vida(prob, optimizer.global_opt; init_params=initial_params, optimizer.gkwargs...)
-    xoptf, θopt, dmin = vida(prob, optimizer.local_opt; init_params=xopt, optimizer.lkwargs...)
+    xoptf, θopt, dmin = vida(prob, optimizer.local_opt; init_params=_interior(prob, xopt), optimizer.lkwargs...)
     return xoptf, dmin, θopt
 end
 
